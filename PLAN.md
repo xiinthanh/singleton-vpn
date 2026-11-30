@@ -133,4 +133,4 @@ The core idea: **build it multi-tenant from the start but run it as a single use
 ---
 
 ## Next step
-Break Phase 0 into a concrete task list. The remaining questions (3, 5, 6, 9) don't block Phase 0; answer them before Phase 2.
+Phase 0 is broken into concrete steps in [IMPLEMENTATION.md](IMPLEMENTATION.md). The remaining questions (3, 5, 6, 9) don't block Phase 0; answer them before Phase 2.

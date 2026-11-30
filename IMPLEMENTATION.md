@@ -1,0 +1,205 @@
+# Implementation Guide
+
+Step-by-step guide for building each phase in [PLAN.md](PLAN.md). Decisions referenced as `D-NNN` are in [DECISION.md](DECISION.md).
+
+---
+
+## Phase 0: Personal MVP
+
+**Goal:** one Vultr VPS running the API, Postgres and the node agent, built on the multi-tenant schema but used by one person (D-012, D-014).
+
+**Done when:** your phone and laptop tunnel through the VPS and pass DNS and IPv6 leak tests.
+
+**Approach:** get the network working by hand first (Step 1), so that when you write code you're only debugging code, not networking.
+
+**Rough effort:** 3–4 weekends. Steps 4–5 take about half of that.
+
+### Step 0: Foundations (decided, D-016)
+
+These values are built into the schema, the API↔agent contract, the firewall rules and every device's config, so they were fixed before coding. Reasoning and alternatives are in D-016.
+
+| Item | Value |
+|---|---|
+| OS | Ubuntu 24.04 LTS (kernel WireGuard is built in) |
+| WireGuard port | Listen on UDP 51820; redirect UDP 443 to it. Configs handed out use **443** |
+| IPv4 | Fleet `10.8.0.0/16`, one `/22` per node. Node 1: `10.8.0.0/22`, server `10.8.0.1` |
+| IPv6 | Fleet ULA `fdcd:4e3c:591b::/48` with NAT66, one `/64` per node. Node 1: `fdcd:4e3c:591b:1::/64`, server `fdcd:4e3c:591b:1::1` |
+| Admin auth (Phase 0) | One static admin token in an env var; API reachable only on `127.0.0.1`, through an SSH tunnel |
+| Agent auth (Phase 0) | One token per node, stored as a hash; node identity comes from the token (mTLS in Phase 1) |
+| Device keys | `vpnctl` generates the keypair locally, sends only the public key, and builds the `.conf` and QR code itself |
+
+Node *N* gets the *N*-th `/22` (`10.8.0.0`, `10.8.4.0`, `10.8.8.0`, …) and the IPv6 subnet `fdcd:4e3c:591b:N::/64`.
+
+### Step 1: Set up the VPS and test WireGuard by hand (one evening)
+
+1. **Create the Vultr instance:** smallest plan, a US region, Ubuntu 24.04, **IPv6 enabled**, your SSH key added. Check how much monthly bandwidth the plan includes (D-014).
+2. **Harden it:** create a non-root user, turn off password SSH login, run `apt upgrade`, and turn on unattended-upgrades.
+3. **Enable forwarding** in `/etc/sysctl.d/99-vpn.conf`, then run `sysctl --system`:
+   ```
+   net.ipv4.ip_forward=1
+   net.ipv6.conf.all.forwarding=1
+   ```
+   If the server loses IPv6 after this, also add `net.ipv6.conf.enp1s0.accept_ra=2`. Turning on forwarding can switch off the router advertisements the server uses for its own IPv6 address.
+4. **Set up NAT and the firewall.** Find your network interface name with `ip -br a` (on Vultr it's usually `enp1s0`).
+   - Vultr's Ubuntu images often have `ufw` turned on. Run `ufw allow 51820/udp`, then `ufw route allow in on wg0 out on enp1s0`. Port 443 needs no rule of its own: it is redirected to 51820 before the firewall checks incoming traffic.
+   - Add the port redirect and the masquerade (NAT) rules for both address families. With nftables:
+     ```
+     table inet vpn_nat {
+       chain prerouting {
+         type nat hook prerouting priority dstnat;
+         iifname "enp1s0" udp dport 443 redirect to :51820
+       }
+       chain postrouting {
+         type nat hook postrouting priority srcnat;
+         oifname "enp1s0" ip  saddr 10.8.0.0/16           masquerade
+         oifname "enp1s0" ip6 saddr fdcd:4e3c:591b::/48   masquerade
+       }
+     }
+     ```
+     The rules use the fleet ranges, so the same file works on every node.
+5. **Create `wg0` without any peers** in `/etc/wireguard/wg0.conf`, then run `systemctl enable --now wg-quick@wg0`:
+   ```ini
+   [Interface]
+   Address = 10.8.0.1/22, fdcd:4e3c:591b:1::1/64
+   ListenPort = 51820
+   PrivateKey = <output of wg genkey>
+   SaveConfig = false
+   ```
+   From here on, **wg-quick owns the interface and the agent owns the peers.** `SaveConfig = false` matters because otherwise wg-quick would overwrite the peers the agent added.
+6. **Install Unbound** (the DNS resolver, D-010) and configure it in `/etc/unbound/unbound.conf.d/vpn.conf`:
+   ```
+   server:
+     interface: 10.8.0.1
+     interface: fdcd:4e3c:591b:1::1
+     ip-freebind: yes          # lets Unbound start before wg0 exists
+     access-control: 10.8.0.0/22 allow
+     access-control: fdcd:4e3c:591b:1::/64 allow
+     verbosity: 0
+     log-queries: no
+     log-replies: no
+     hide-identity: yes
+     hide-version: yes
+   ```
+   It won't clash with systemd-resolved, which only listens on `127.0.0.53`.
+7. **Add one peer by hand** with `wg set wg0 peer <client pubkey> allowed-ips 10.8.0.2/32,fdcd:4e3c:591b:1::2/128`. Then connect your laptop with this config:
+   ```ini
+   [Interface]
+   PrivateKey = <client private key>
+   Address = 10.8.0.2/32, fdcd:4e3c:591b:1::2/128
+   DNS = 10.8.0.1, fdcd:4e3c:591b:1::1
+
+   [Peer]
+   PublicKey = <server public key>
+   Endpoint = <VPS IPv4>:443
+   AllowedIPs = 0.0.0.0/0, ::/0
+   PersistentKeepalive = 25
+   ```
+   Also test `Endpoint = <VPS IPv4>:51820` once, to confirm both ports work.
+8. **Run the leak tests now:** [ipleak.net](https://ipleak.net), [dnsleaktest.com](https://www.dnsleaktest.com) (extended test) and [test-ipv6.com](https://test-ipv6.com). You should see only the VPS's IPv4 and IPv6 addresses and one DNS server, which is your VPS. test-ipv6.com may report "IPv4 preferred"; that is expected with a private IPv6 address and isn't a leak (D-016). Also try a couple of US streaming services early (D-006).
+
+When this passes, the networking is proven. Remove the hand-added peer and write down exactly what you did in `deploy/`. It becomes the setup script or Ansible playbook in Phase 1.
+
+### Step 2: Repository skeleton (one evening)
+
+One Go module (D-013):
+
+```
+cmd/api/            control-plane API
+cmd/agent/          node agent (Linux only)
+cmd/vpnctl/         admin CLI
+internal/db/        sqlc-generated code
+internal/api/       HTTP handlers
+internal/agentapi/  shared request/response types: the API↔agent contract
+internal/ipam/      IP allocation
+internal/wg/        wgctrl wrapper (Linux only)
+migrations/         goose migrations
+deploy/             docker-compose.yml, agent.service, Unbound and nftables files
+```
+
+- Run `go mod init`, then add `pgx`, `goose`, `sqlc`, `golang.zx2c4.com/wireguard/wgctrl`, and a QR library (`skip2/go-qrcode`, plus `mdp/qrterminal` to print the QR code in the terminal).
+- Run Postgres locally with Docker Desktop.
+- **On Windows:** the API and `vpnctl` build and run normally. The agent needs Linux, so build it with `GOOS=linux GOARCH=amd64 go build ./cmd/agent` and test it on the VPS or in WSL2.
+
+### Step 3: Database schema (one evening)
+
+Use the full multi-tenant schema even though there's one user (D-012):
+
+| Table | Columns |
+|---|---|
+| `users` | id, email, created_at |
+| `plans` | id, name, max_devices, data_cap_bytes (nullable), speed_mbps (nullable), allowed_regions |
+| `subscriptions` | id, user_id, plan_id, status, starts_at, expires_at (nullable) |
+| `nodes` | id, name, region, public_ip4, public_ip6, wg_port (the advertised port, 443), wg_public_key, ipv4_cidr, ipv6_cidr, agent_token_hash, last_seen_at |
+| `devices` | id, user_id, name, public_key (unique), transport (default `wireguard`, D-009), created_at. No private key column (D-016) |
+| `peer_assignments` | device_id, node_id, ipv4, ipv6; unique (node_id, ipv4) and (node_id, ipv6) |
+| `usage_samples` | device_id, node_id, rx_bytes, tx_bytes, sampled_at |
+
+- Make IP assignment a per-node table now, so Phase 1's "IP allocation per node" needs no migration. Allocation skips the network address, the broadcast address and the server's `.1`.
+- Seed one plan, for example `personal` with 10 devices and no caps, plus a subscription for yourself with no end date.
+
+### Step 4: Minimal API (one weekend)
+
+Routes, using Go 1.22+ `net/http` routing:
+
+| Route | Called by | Purpose |
+|---|---|---|
+| `POST /v1/admin/users` | vpnctl | Create a user plus a subscription |
+| `POST /v1/admin/nodes` | vpnctl | Register a node; returns its agent token once |
+| `POST /v1/admin/devices` | vpnctl | Takes user, name and public key. Checks the device limit and the subscription, assigns IPs, and returns the node endpoint, server public key, IPs and DNS |
+| `GET /v1/admin/devices` | vpnctl | List devices |
+| `DELETE /v1/admin/devices/{id}` | vpnctl | Revoke a device |
+| `GET /v1/agent/peers` | agent | Desired state: the peers for this node, **only for active subscriptions** |
+| `POST /v1/agent/usage` | agent | Per-peer rx/tx counters; also updates the node's `last_seen_at` |
+
+Plan enforcement in Phase 0:
+
+| Plan feature | Phase 0 |
+|---|---|
+| Device limit | Checked when a device is created |
+| Expiry | The peers query filters on the subscription |
+| Data cap, speed | Columns only; enforce them later in the same places |
+
+Changes to subscription state go through one Go interface (for example `subscriptions.Service`). This is the billing boundary from D-012, where Stripe or Paddle webhooks plug in later.
+
+### Step 5: Node agent (one weekend)
+
+The agent runs this loop every 30 seconds (D-012):
+
+1. Call `GET /v1/agent/peers`. If that succeeds, save the result to `/var/lib/vpn-agent/state.json`. If it fails, load the last saved state, so the VPN keeps working while the API is down.
+2. Read the current state with `wgctrl` (`client.Device("wg0")`).
+3. **Compare the two and apply only the changes** with `ConfigureDevice`: add missing peers, update peers whose AllowedIPs changed, and remove extra ones (`Remove: true`). Avoid `ReplacePeers: true`, which briefly drops every connection on each poll.
+4. Post each peer's `ReceiveBytes` and `TransmitBytes` to `/v1/agent/usage`.
+
+Run it as a systemd service with `AmbientCapabilities=CAP_NET_ADMIN` instead of as root, and load its token from an `EnvironmentFile`.
+
+### Step 6: `vpnctl` (one evening)
+
+```
+vpnctl user create --email you@example.com --plan personal
+vpnctl node add --name us-1 --region us-central --ip4 <ip> --ip6 <ip> --pubkey <server pubkey> \
+  --port 443 --cidr4 10.8.0.0/22 --cidr6 fdcd:4e3c:591b:1::/64
+vpnctl device add --user you@example.com --name phone --qr       # generates keys locally, prints QR
+vpnctl device add --user you@example.com --name laptop -o laptop.conf
+vpnctl device list
+vpnctl device revoke <id>
+```
+
+It reads the API URL and admin token from env vars.
+
+### Step 7: Deploy to the VPS (one evening)
+
+- **Docker Compose** runs the API and Postgres:
+  - Bind the API to `127.0.0.1` only. Postgres gets no published port.
+  - Run `vpnctl` through an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 <vps>`), so the API isn't exposed to the internet in Phase 0.
+- **The agent** runs as a systemd service on the host, talking to `http://127.0.0.1:8080`. It's still a separate process going through the API (D-014), so moving it to its own server later only changes a URL.
+- **Backups:** a nightly `pg_dump` cron job copied off the box, for example to Vultr Object Storage (D-012).
+
+### Step 8: Check the "done when" conditions
+
+- [ ] `vpnctl device add --qr`, scanned in the WireGuard app on your phone, connects. The same works with a `.conf` file on your laptop.
+- [ ] The new device appears in `wg show` within 30 seconds, with no manual `wg set`.
+- [ ] Leak tests pass on both devices, on Wi-Fi and on mobile data: ipleak.net, dnsleaktest.com (extended), test-ipv6.com.
+- [ ] Revoking a device, or setting the subscription to expired, removes the peer within 30 seconds.
+- [ ] Stopping the API container leaves existing tunnels working, including after an agent restart (the saved state works).
+- [ ] Kill-switch settings turned on in the official apps (D-015): Windows "Block untunneled traffic", Android "Always-on VPN" + "Block connections without VPN", iOS/macOS "On-Demand".
+- [ ] Streaming test results recorded in D-006.

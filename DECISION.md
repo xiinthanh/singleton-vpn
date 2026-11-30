@@ -27,6 +27,7 @@ Records the options considered and the decisions made for this project. See [PLA
 | D-013 | Language: Go for both the API and the node agent | Accepted |
 | D-014 | Hosting: one small Vultr VPS in the US to start | Accepted |
 | D-015 | Clients: official WireGuard apps first | Accepted |
+| D-016 | Phase 0 foundations: OS, port, address pools, auth, device keys | Accepted |
 
 ---
 
@@ -248,6 +249,44 @@ Records the options considered and the decisions made for this project. See [PLA
   - Phase 3 (custom apps) is deferred until "thousands" is a real goal (D-012). D-005 (official WireGuard libraries) applies when that happens.
   - Without custom apps there's no built-in kill switch. Document the official apps' options for users (Windows: "Block untunneled traffic"; Android: the system "Always-on VPN" + "Block connections without VPN"; iOS/macOS: "On-Demand").
   - Changing servers means importing a new config. Acceptable at the scale of tens.
+
+## D-016: Phase 0 foundations
+
+- **Status:** Accepted (2026-12-01)
+- **Context:** these values end up in the schema, the API↔agent contract, the firewall rules and, above all, the config file on every device. Changing the port, an address range or the key handling after devices exist means issuing new configs to every device, so they are fixed before Phase 0 code starts. See [IMPLEMENTATION.md](IMPLEMENTATION.md), Phase 0, Step 0.
+- **Decision:**
+
+  | Item | Value |
+  |---|---|
+  | OS | Ubuntu 24.04 LTS |
+  | WireGuard port | Listen on UDP 51820; redirect UDP 443 to it. Configs handed out use **443** |
+  | IPv4 | Fleet `10.8.0.0/16`; one `/22` per node (node 1: `10.8.0.0/22`, server `10.8.0.1`) |
+  | IPv6 | Fleet ULA `fdcd:4e3c:591b::/48` (randomly generated per RFC 4193) with NAT66; one `/64` per node (node 1: `fdcd:4e3c:591b:1::/64`, server `fdcd:4e3c:591b:1::1`) |
+  | Admin auth (Phase 0) | One static admin token (≥ 32 random bytes, constant-time compare); API reachable only on `127.0.0.1`, used through an SSH tunnel |
+  | Agent auth (Phase 0) | One token per node, stored as a hash; the API derives the node's identity from the token, never from the request. mTLS in Phase 1 |
+  | Device keys | `vpnctl` generates the keypair locally and sends only the public key; the API and database never hold a private key |
+
+- **Options and reasoning:**
+  - **OS:** Ubuntu 24.04 (supported to 2029, Vultr image, most guides) over Debian 12 (equally capable, shorter support window) and Rocky/Alma (`firewalld` + SELinux add friction). Any kernel ≥ 5.6 has WireGuard, so this is about convenience.
+  - **Port:** 51820 alone is blocked by some hotel, school and café networks, where public Wi-Fi privacy (D-008) matters most. UDP 443 is usually open because of HTTP/3. Redirecting 443 → 51820 costs one nftables rule. It does not hide WireGuard from DPI (still out of scope, D-009); it only gets past port-based blocks.
+  - **IPv4 pool:** must not overlap with the client's local network. `192.168.0.0/16` collides with home routers and `172.17.0.0/16` with Docker, so a block inside `10.0.0.0/8` is used. Per-node size trades devices per node against number of nodes within the `/16`:
+
+    | Per node | Devices per node | Nodes in the `/16` |
+    |---|---|---|
+    | `/24` | 253 | 256 |
+    | `/23` | 509 | 128 |
+    | **`/22`** | **1,021** | **64** |
+    | `/21` | 2,045 | 32 |
+
+    Every device assigned to a node holds an address even when offline, so the pool covers all assigned devices. `/22` fits "hundreds" (D-012) on one node (e.g. 300 users × 3 devices); bandwidth runs out before addresses do, and 64 nodes is far beyond the plan. A node that needs more gets a second `/22`, or the fleet extends into `10.9.0.0/16`.
+  - **IPv6 pool:** a private ULA prefix with NAT66 means every user shares the server's IPv6 address, as with IPv4 (better for privacy, no per-device public address). Public addresses from Vultr's /64 would make each device identifiable and need NDP proxying. Not routing IPv6 breaks IPv6-only sites (D-010 prefers routing). The prefix is random rather than a tutorial value like `fd42:42:42::` so it won't collide with other private networks.
+  - **Admin auth:** a static token behind SSH gives two layers for almost no code. Passwords and sessions arrive with user login in Phase 2a; the token stays as the admin and machine credential.
+  - **Agent auth:** a shared token can't tell nodes apart or revoke one; mTLS needs a CA. Per-node tokens are enough while the agent talks over `127.0.0.1`. Phase 1 switches the transport to mTLS; the credential → node ID check stays the same.
+  - **Device keys:** storing private keys in the API would let anyone with database access impersonate any device, and breaks "the server only stores public keys". Generating on the device (pasting the public key from the app) is the most secure but clumsy; Phase 3 apps will do that. In Phase 2a the dashboard generates keys in the browser (WebCrypto X25519).
+- **Consequences:**
+  - `nodes` stores `ipv4_cidr`, `ipv6_cidr` and `wg_port` (the advertised port, 443). `devices` has no `private_key` column. `peer_assignments` holds one IPv4 and one IPv6 address per device per node.
+  - A lost config means revoking the device and adding it again with a new keypair.
+  - With only a ULA IPv6 address, many clients prefer IPv4 for dual-stack sites, so test-ipv6.com may report "IPv4 preferred". That is expected; the D-010 requirement is that no IPv6 leaves outside the tunnel, which `AllowedIPs = ::/0` ensures.
 
 ---
 
