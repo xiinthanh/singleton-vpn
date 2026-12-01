@@ -123,9 +123,16 @@ Leak tests passed from a Windows laptop (D-010); streaming sites show the US cat
 
 When this passes, the networking is proven. Remove the hand-added peer and write down exactly what you did in `deploy/`. It becomes the setup script or Ansible playbook in Phase 1.
 
-### Step 2: Repository skeleton (one evening)
+### Step 2: Repository skeleton (one evening) ✅ done 2026-12-01
 
-One Go module (D-013):
+As built:
+- Module `github.com/xiinthanh/singleton-vpn`; `cmd/api`, `cmd/agent`, `cmd/vpnctl` print a placeholder; `internal/{agentapi,api,ipam,wg}` hold a `doc.go` each. `internal/db/` and `migrations/` appear in Step 3 (Git doesn't track empty folders).
+- Libraries (`pgx`, `wgctrl`, QR) are added in the step whose code first imports them; `go mod tidy` would remove them otherwise.
+- goose is a Go tool (`go tool goose`). It pulls in drivers for every database; Step 3 may switch to running migrations from the API through goose's library instead.
+- sqlc runs in Docker, pinned to 1.31.1: `./scripts/sqlc.ps1 generate` (native Windows builds need a C compiler).
+- Local Postgres: `deploy/compose.dev.yml`, on host port **5433** (a locally installed PostgreSQL may hold 5432). Settings in `.env` (ignored), template in `.env.example`.
+
+Original plan, for reference. One Go module (D-013):
 
 ```
 cmd/api/            control-plane API
