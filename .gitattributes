@@ -1,0 +1,4 @@
+# Keep LF line endings in the working tree, even on Windows with
+# core.autocrlf=true. Config files under deploy/ are copied to Linux
+# servers, where CRLF breaks nft, sshd, systemd and Unbound.
+* text=auto eol=lf
