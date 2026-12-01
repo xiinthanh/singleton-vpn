@@ -1,0 +1,27 @@
+# Local development database (not for servers).
+#
+# Start:  docker compose -f deploy/compose.dev.yml --env-file .env up -d
+# Stop:   docker compose -f deploy/compose.dev.yml --env-file .env down
+# Reset (deletes all data): add -v to the "down" command.
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: vpn
+      POSTGRES_USER: vpn
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      # Host port 5433: a locally installed PostgreSQL may already use 5432.
+      - "127.0.0.1:5433:5432" # reachable only from this computer
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vpn -d vpn"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:
