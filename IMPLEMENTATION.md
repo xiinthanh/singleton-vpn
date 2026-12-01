@@ -57,6 +57,15 @@ Node *N* gets the *N*-th `/22` (`10.8.0.0`, `10.8.4.0`, `10.8.8.0`, …) and the
      }
      ```
      The rules use the fleet ranges, so the same file works on every node.
+   - Block outgoing email (port 25) from the tunnel. Spam sent by a user through your IP counts as an AUP violation against you (D-014). Mail apps use ports 465/587 with a login, so they keep working:
+     ```
+     table inet vpn_filter {
+       chain forward {
+         type filter hook forward priority filter; policy accept;
+         iifname "wg0" tcp dport 25 drop
+       }
+     }
+     ```
 5. **Create `wg0` without any peers** in `/etc/wireguard/wg0.conf`, then run `systemctl enable --now wg-quick@wg0`:
    ```ini
    [Interface]
@@ -192,13 +201,15 @@ It reads the API URL and admin token from env vars.
   - Bind the API to `127.0.0.1` only. Postgres gets no published port.
   - Run `vpnctl` through an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 <vps>`), so the API isn't exposed to the internet in Phase 0.
 - **The agent** runs as a systemd service on the host, talking to `http://127.0.0.1:8080`. It's still a separate process going through the API (D-014), so moving it to its own server later only changes a URL.
-- **Backups:** a nightly `pg_dump` cron job copied off the box, for example to Vultr Object Storage (D-012).
+- **Backups:** a nightly `pg_dump` cron job copied off the box **and off Vultr** (D-012), for example to Backblaze B2, Cloudflare R2 or your own computer. If Vultr ends the account, access to everything on it ends too, Object Storage included (Vultr ToS §9, D-014).
 
 ### Step 8: Check the "done when" conditions
 
 - [ ] `vpnctl device add --qr`, scanned in the WireGuard app on your phone, connects. The same works with a `.conf` file on your laptop.
 - [ ] The new device appears in `wg show` within 30 seconds, with no manual `wg set`.
 - [ ] Leak tests pass on both devices, on Wi-Fi and on mobile data: ipleak.net, dnsleaktest.com (extended), test-ipv6.com.
+- [ ] Unbound is not an open resolver (banned by Vultr's AUP, D-014): with the VPN **off**, `nslookup example.com <VPS IPv4>` times out.
+- [ ] Outgoing port 25 is blocked: with the VPN **on**, `Test-NetConnection smtp.gmail.com -Port 25` fails, and `-Port 587` succeeds.
 - [ ] Revoking a device, or setting the subscription to expired, removes the peer within 30 seconds.
 - [ ] Stopping the API container leaves existing tunnels working, including after an agent restart (the saved state works).
 - [ ] Kill-switch settings turned on in the official apps (D-015): Windows "Block untunneled traffic", Android "Always-on VPN" + "Block connections without VPN", iOS/macOS "On-Demand".

@@ -239,6 +239,28 @@ Records the options considered and the decisions made for this project. See [PLA
 - **Things to check:**
   - Vultr's acceptable-use and abuse policy for VPN traffic, and how they forward DMCA notices.
   - Vultr IPs are datacenter IPs, so expect some US streaming services to block them (D-006). Test early.
+- **Policy check (2026-12-01):** Acceptable Use Policy (https://www.vultr.com/legal/use-policy/, last modified 2026-03-11) DMCA policy (https://www.vultr.com/legal/dmca/, last modified 2026-02-02) and Terms of Service (https://www.vultr.com/legal/tos/, last modified 2024-03-28) read.
+  - **VPNs:** not mentioned, so not banned. Banned and relevant: "open proxies, open mail relays, or open recursive domain name servers" (§4) and "Host TOR exit nodes" (§7). Our VPN requires a key per device, so it isn't an open proxy; Unbound must never answer queries from the internet.
+  - **End users:** we are responsible for them. "You also agree to require your end Users to comply with this AUP. If you violate the AUP or authorize or help others to do so (including your end Users), we may suspend or terminate." Our ToS (Phase 2b) must pass the AUP on to users.
+  - **Reselling:** "You agree NOT to attempt to resell Vultr's products and/or access to the Services without our written permission." Unclear whether a paid VPN counts. Free access for friends (Phase 2a) is unlikely to; **get written permission from Vultr before Phase 2b**, or move paid users to another provider.
+  - **Enforcement:** suspension or termination "with or without notice". Vultr cooperates with law enforcement and may disclose customer information, so a no-logs promise (Q9) covers only our systems, not Vultr's network. No abuse response deadline in the AUP; check the Terms of Service.
+  - **Users' traffic:** infringing content (§1, §7), spam (§2) and port scanning (§7) by users count against us. Nodes block outgoing port 25; P2P/torrenting policy is decided with Q9.
+  - **DMCA:** the takedown process is written for *hosted* material (notices name URLs; material is removed; counter-notices restore it). Torrent complaints against a VPN name an IP address and a time instead, so they will most likely arrive through the abuse process (Terms of Service), not this one.
+    - **Repeat infringers:** "It is the firm policy of Vultr to terminate the account of repeat copyright infringers, when appropriate." No number is given. Users' infringement counts against our account (AUP), so repeated notices from one user could end the **whole account**, including the control plane while it shares the account (D-014).
+    - **Service providers:** if the customer is itself a "Service Provider" under 17 U.S.C. § 512(k)(1) (a VPN routing others' traffic qualifies), Vultr asks complainants to send notices about its users to the customer's own designated DMCA agent. This is a request to complainants, not a guarantee: the IP's public abuse contact is still Vultr.
+    - **Attribution:** all users share the node's IPv4 address (NAT, D-016), so a notice (IP + time) can't be traced to a user without connection logs. Whether to keep such logs, block P2P, or accept the risk is part of Q9.
+  - **Terms of Service:**
+    - **Termination:** "effective immediately" if "You or any of Your end users" breach the AUP or infringe IP rights (§9(b), §12.1(d)). Without cause: 30 days' notice (§9(a)). Termination ends access to everything, including data (§9(c), §9(e)).
+    - **Response deadlines:** none stated. Forwarded DMCA notices about content under our control must be acted on "immediately"; "it is therefore in Your best interest to promptly respond" (§12.2(b)). Notices go to the account email and count as delivered even if that address no longer works (§4(c), §28).
+    - **Service Provider duties (§12.2(a)):** a customer whose end users use "Internet space assigned to You" is a Service Provider; the examples include customers who "resell bandwidth as hosts to third parties". A VPN for other people most likely qualifies. Duties: tell Vultr every IP address we act as a Service Provider for; designate a DMCA agent under 17 U.S.C. § 512; publish a DMCA policy linked from our home page and give Vultr the link. Vultr then forwards notices to our agent. "Failure to maintain compliance with this section shall constitute a material breach."
+    - **Reselling, again:** the license is "solely for your own internal business or individual purposes" (§5(a)) and forbids reselling "except as expressly permitted by Vultr" (§5(b)), yet §12.2 expects some customers to resell bandwidth. The terms contradict each other on paid use, so written permission is still needed before Phase 2b.
+    - **One account only:** "You agree that you shall not have more than one Account at any given time" (§4(c)). A second Vultr account for the control plane is not allowed; isolation means a different provider.
+    - **Liability:** we indemnify Vultr for claims arising from our use of the Services and from policy violations (§23); Vultr's liability is capped at 6 months of fees (§21). Claims caused by users fall on us personally, which supports the D-012 LLC question.
+    - **Other:** backups are our responsibility (§16.1); bandwidth over the plan allowance is charged as overage (§16.4); SLA credits must be claimed within 3 days (§18).
+  - **To do:**
+    - Now: keep the Vultr account email one that is read daily.
+    - Before Phase 2a: decide the P2P/torrenting rule for friends and family (Q9). Do the §12.2 Service Provider steps (register a DMCA agent with the US Copyright Office, publish a DMCA policy page, tell Vultr the node IPs and the policy link), since other people's traffic makes us a Service Provider.
+    - Before Phase 2b: ask Vultr support in writing whether a paid VPN service is permitted; publish a repeat-infringer policy in our ToS; move the API and database to a different provider (not a second Vultr account, §4(c)) so a node suspension can't take down the control plane.
 - **Revisit when:** adding the second node (Phase 1), or bandwidth outgrows the plan.
 
 ## D-015: Clients: official WireGuard apps first
@@ -304,6 +326,6 @@ From [PLAN.md](PLAN.md), section 1. When answered, record the answer here and ad
 | Q6 | Payment provider (Stripe, Paddle, IAP, crypto)? | Open |
 | Q7 | Preferred stack for the API? | **Answered:** Go (D-013) |
 | Q8 | Budget and hosting providers? | **Answered:** one small Vultr VPS at first (D-014). Budget for ISP IPs (D-006) still open |
-| Q9 | Logging/privacy policy and jurisdiction? | Open. Affects D-006 |
+| Q9 | Logging/privacy policy and jurisdiction? | Open. Affects D-006. Must also settle P2P/torrenting and whether copyright notices can be traced to a user (D-014 policy check) |
 | Q10 | Own client apps, or official WireGuard apps first? | **Answered:** official WireGuard apps first (D-015) |
 | Q11 | Buy or build? | Answered by D-001 (build) |
