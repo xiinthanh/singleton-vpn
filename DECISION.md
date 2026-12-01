@@ -112,6 +112,9 @@ Records the options considered and the decisions made for this project. See [PLA
   - Rotating IP pools per region: more ops work, needs monitoring for blocks.
 - **Leaning:** start with datacenter VPSs for privacy (Phase 0) and test which services they unblock. Then add ISP-registered static US IPs only for the services that block datacenter IPs. Add automated checks that detect when an IP gets flagged.
 - **Known now:** the target is the US (D-011), where Hulu, Max and Peacock are likely to block datacenter IPs. Budget for ISP-registered IPs.
+- **Early test (2026-12-01), Phase 0 node on Vultr, one user:** Netflix, Hulu, HBO Max, Peacock, Disney+ and YouTube TV all showed the US catalogue on their websites. **Browse level only: playback was not tested.** Proxy detection usually triggers when a video starts, so this does not yet show the IP is unblocked.
+  - **How services detect VPNs:** (1) IP reputation: commercial databases classify addresses by network owner, and Vultr's ranges are labelled as hosting/datacenter regardless of how many people use them; (2) behaviour: many different accounts streaming from one IP. (1) applies even with one user; (2) grows with the number of users, so a pass now may not hold at tens or hundreds of users.
+  - **Next:** test playback (start a title on each service, note any proxy error code); repeat periodically and after users join (Phase 2a). Phase 1's automated flagged-IP checks should test playback, not just page loads.
 - **Needs input on:** budget (Q8), legal and jurisdiction (Q9), whether geo-unblocking is a paid-plan feature (Q5).
 
 ## D-007: Remote access to home/office networks
@@ -156,6 +159,7 @@ Records the options considered and the decisions made for this project. See [PLA
   - Either route IPv6 through the tunnel (nodes have IPv6, `AllowedIPs = 0.0.0.0/0, ::/0`) or block it on the client. Routing it is preferred, so that IPv6-only sites still work.
   - Custom clients (Phase 3) add a kill switch: block traffic if the tunnel drops.
 - **Consequences:** each node needs IPv6 connectivity and a resolver (for example Unbound). Leak tests go into the Phase 0 "done when" checks.
+- **Verified (2026-12-01):** hand-built node (IMPLEMENTATION.md Phase 0, Step 1) with a Windows laptop on the official WireGuard app: ipleak.net, dnsleaktest.com (extended) and test-ipv6.com showed only the VPS's IPv4, IPv6 and DNS. Still to repeat on a phone over Wi-Fi and mobile data (Phase 0, Step 8).
 
 ## D-011: Target region: United States
 

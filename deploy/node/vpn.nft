@@ -1,0 +1,39 @@
+#!/usr/sbin/nft -f
+# /etc/nftables.d/vpn.nft
+# NAT and filter rules for a VPN node. Loaded at boot by vpn-nft.service.
+# ufw handles allow/deny; these tables sit beside ufw's and never touch them.
+#
+# Per node: replace enp1s0 with the internet interface name from `ip -br a`.
+# The address ranges are the fleet ranges (D-016), the same on every node.
+#
+# Check:  sudo nft -c -f /etc/nftables.d/vpn.nft
+# Reload: sudo systemctl restart vpn-nft
+
+# "Declare, then delete" makes the file safe to load again: each load
+# replaces these two tables instead of adding the rules a second time.
+table inet vpn_nat
+delete table inet vpn_nat
+table inet vpn_nat {
+  chain prerouting {
+    type nat hook prerouting priority dstnat;
+    # Clients connect on UDP 443 (rarely blocked); WireGuard listens on 51820.
+    iifname "enp1s0" udp dport 443 redirect to :51820
+  }
+  chain postrouting {
+    type nat hook postrouting priority srcnat;
+    # Tunnel traffic leaves with the server's public address.
+    oifname "enp1s0" ip  saddr 10.8.0.0/16           masquerade
+    oifname "enp1s0" ip6 saddr fdcd:4e3c:591b::/48   masquerade
+  }
+}
+
+table inet vpn_filter
+delete table inet vpn_filter
+table inet vpn_filter {
+  chain forward {
+    type filter hook forward priority filter; policy accept;
+    # No outgoing SMTP from the tunnel: spam from our IP breaks Vultr's AUP (D-014).
+    # Mail apps use 465/587 and keep working.
+    iifname "wg0" tcp dport 25 drop
+  }
+}

@@ -30,7 +30,9 @@ These values are built into the schema, the API↔agent contract, the firewall r
 
 Node *N* gets the *N*-th `/22` (`10.8.0.0`, `10.8.4.0`, `10.8.8.0`, …) and the IPv6 subnet `fdcd:4e3c:591b:N::/64`.
 
-### Step 1: Set up the VPS and test WireGuard by hand (one evening)
+### Step 1: Set up the VPS and test WireGuard by hand (one evening) ✅ done 2026-12-01
+
+Leak tests passed from a Windows laptop (D-010); streaming sites show the US catalogue, playback not yet tested (D-006). The exact configs and the setup steps in order are in [deploy/node/](deploy/node/README.md).
 
 1. **Create the Vultr instance:** smallest plan, a US region, Ubuntu 24.04, **IPv6 enabled**, your SSH key added. Check how much monthly bandwidth the plan includes (D-014).
 2. **Harden it:** create a non-root user, turn off password SSH login, run `apt upgrade`, and turn on unattended-upgrades.
@@ -41,9 +43,17 @@ Node *N* gets the *N*-th `/22` (`10.8.0.0`, `10.8.4.0`, `10.8.8.0`, …) and the
    ```
    If the server loses IPv6 after this, also add `net.ipv6.conf.enp1s0.accept_ra=2`. Turning on forwarding can switch off the router advertisements the server uses for its own IPv6 address.
 4. **Set up NAT and the firewall.** Find your network interface name with `ip -br a` (on Vultr it's usually `enp1s0`).
-   - Vultr's Ubuntu images often have `ufw` turned on. Run `ufw allow 51820/udp`, then `ufw route allow in on wg0 out on enp1s0`. Port 443 needs no rule of its own: it is redirected to 51820 before the firewall checks incoming traffic.
-   - Add the port redirect and the masquerade (NAT) rules for both address families. With nftables:
+   - **ufw (the firewall).** If `ufw status` says inactive, run `ufw allow OpenSSH` *before* `ufw enable`. Then:
      ```
+     ufw allow 51820/udp                                # WireGuard
+     ufw route allow in on wg0 out on enp1s0            # tunnel → internet
+     ufw allow in on wg0 to any port 53                 # DNS from clients to Unbound
+     ```
+     Port 443 needs no rule of its own: it is redirected to 51820 before the firewall checks incoming traffic.
+   - **NAT and the port 25 block** go in `/etc/nftables.d/vpn.nft`. The first two lines make the file safe to load again (they replace only these tables, never ufw's). Don't use `/etc/nftables.conf` with `nftables.service`: its default `flush ruleset` would wipe ufw's rules.
+     ```
+     table inet vpn_nat
+     delete table inet vpn_nat
      table inet vpn_nat {
        chain prerouting {
          type nat hook prerouting priority dstnat;
@@ -57,8 +67,11 @@ Node *N* gets the *N*-th `/22` (`10.8.0.0`, `10.8.4.0`, `10.8.8.0`, …) and the
      }
      ```
      The rules use the fleet ranges, so the same file works on every node.
-   - Block outgoing email (port 25) from the tunnel. Spam sent by a user through your IP counts as an AUP violation against you (D-014). Mail apps use ports 465/587 with a login, so they keep working:
+
+     The same file also blocks outgoing email (port 25) from the tunnel. Spam sent by a user through your IP counts as an AUP violation against you (D-014). Mail apps use ports 465/587 with a login, so they keep working:
      ```
+     table inet vpn_filter
+     delete table inet vpn_filter
      table inet vpn_filter {
        chain forward {
          type filter hook forward priority filter; policy accept;
@@ -66,14 +79,16 @@ Node *N* gets the *N*-th `/22` (`10.8.0.0`, `10.8.4.0`, `10.8.8.0`, …) and the
        }
      }
      ```
-5. **Create `wg0` without any peers** in `/etc/wireguard/wg0.conf`, then run `systemctl enable --now wg-quick@wg0`:
+     Check with `nft -c -f /etc/nftables.d/vpn.nft`, load with `nft -f`, and load it at boot with a small systemd unit (`deploy/vpn-nft.service`, `Type=oneshot`, `Before=network-pre.target`).
+5. **Create `wg0` without any peers.** Install `wireguard-tools`, generate the server key into `/etc/wireguard/server.key` (mode 600) and its public key into `server.pub`, then write `/etc/wireguard/wg0.conf` and run `systemctl enable --now wg-quick@wg0`:
    ```ini
    [Interface]
    Address = 10.8.0.1/22, fdcd:4e3c:591b:1::1/64
    ListenPort = 51820
-   PrivateKey = <output of wg genkey>
    SaveConfig = false
+   PostUp = wg set %i private-key /etc/wireguard/server.key
    ```
+   `PostUp` loads the private key from its own file, so the key is never pasted or shown on screen. The `/22` and `/64` on `Address` also add the routes to every peer address, so peers the agent adds later are reachable without extra routes.
    From here on, **wg-quick owns the interface and the agent owns the peers.** `SaveConfig = false` matters because otherwise wg-quick would overwrite the peers the agent added.
 6. **Install Unbound** (the DNS resolver, D-010) and configure it in `/etc/unbound/unbound.conf.d/vpn.conf`:
    ```
