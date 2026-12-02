@@ -1,16 +1,19 @@
--- name: CreateUser :one
-INSERT INTO users (email) VALUES ($1)
-RETURNING *;
-
 -- name: CreateDevice :one
 INSERT INTO devices (user_id, name, public_key) VALUES ($1, $2, $3)
 RETURNING *;
 
--- name: InsertPeerAssignment :exec
-INSERT INTO peer_assignments (device_id, node_id, ipv4, ipv6) VALUES ($1, $2, $3, $4);
+-- name: CountActiveDevicesForUser :one
+SELECT count(*) FROM devices WHERE user_id = $1 AND revoked_at IS NULL;
 
--- name: InsertUsageSample :exec
-INSERT INTO usage_samples (device_id, node_id, rx_bytes, tx_bytes) VALUES ($1, $2, $3, $4);
+-- Revoked devices are included (with no assignment), so the list shows history.
+-- name: ListDevices :many
+SELECT d.id, u.email, d.name, d.public_key, d.created_at, d.revoked_at,
+       pa.node_id, pa.ipv4, pa.ipv6
+FROM devices d
+JOIN users u ON u.id = d.user_id
+LEFT JOIN peer_assignments pa ON pa.device_id = d.id
+ORDER BY d.id;
 
--- name: TouchNodeLastSeen :exec
-UPDATE nodes SET last_seen_at = now() WHERE id = $1;
+-- Soft revoke (D-017). Call DeletePeerAssignmentsForDevice in the same transaction.
+-- name: RevokeDevice :execrows
+UPDATE devices SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL;

@@ -8,7 +8,20 @@ package db
 import (
 	"context"
 	"net/netip"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const countActiveDevicesForUser = `-- name: CountActiveDevicesForUser :one
+SELECT count(*) FROM devices WHERE user_id = $1 AND revoked_at IS NULL
+`
+
+func (q *Queries) CountActiveDevicesForUser(ctx context.Context, userID int64) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveDevicesForUser, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
 
 const createDevice = `-- name: CreateDevice :one
 INSERT INTO devices (user_id, name, public_key) VALUES ($1, $2, $3)
@@ -36,65 +49,67 @@ func (q *Queries) CreateDevice(ctx context.Context, arg CreateDeviceParams) (Dev
 	return i, err
 }
 
-const createUser = `-- name: CreateUser :one
-INSERT INTO users (email) VALUES ($1)
-RETURNING id, email, created_at
+const listDevices = `-- name: ListDevices :many
+SELECT d.id, u.email, d.name, d.public_key, d.created_at, d.revoked_at,
+       pa.node_id, pa.ipv4, pa.ipv6
+FROM devices d
+JOIN users u ON u.id = d.user_id
+LEFT JOIN peer_assignments pa ON pa.device_id = d.id
+ORDER BY d.id
 `
 
-func (q *Queries) CreateUser(ctx context.Context, email string) (User, error) {
-	row := q.db.QueryRow(ctx, createUser, email)
-	var i User
-	err := row.Scan(&i.ID, &i.Email, &i.CreatedAt)
-	return i, err
+type ListDevicesRow struct {
+	ID        int64
+	Email     string
+	Name      string
+	PublicKey string
+	CreatedAt pgtype.Timestamptz
+	RevokedAt pgtype.Timestamptz
+	NodeID    pgtype.Int8
+	Ipv4      *netip.Addr
+	Ipv6      *netip.Addr
 }
 
-const insertPeerAssignment = `-- name: InsertPeerAssignment :exec
-INSERT INTO peer_assignments (device_id, node_id, ipv4, ipv6) VALUES ($1, $2, $3, $4)
+// Revoked devices are included (with no assignment), so the list shows history.
+func (q *Queries) ListDevices(ctx context.Context) ([]ListDevicesRow, error) {
+	rows, err := q.db.Query(ctx, listDevices)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDevicesRow
+	for rows.Next() {
+		var i ListDevicesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.Name,
+			&i.PublicKey,
+			&i.CreatedAt,
+			&i.RevokedAt,
+			&i.NodeID,
+			&i.Ipv4,
+			&i.Ipv6,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const revokeDevice = `-- name: RevokeDevice :execrows
+UPDATE devices SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL
 `
 
-type InsertPeerAssignmentParams struct {
-	DeviceID int64
-	NodeID   int64
-	Ipv4     netip.Addr
-	Ipv6     netip.Addr
-}
-
-func (q *Queries) InsertPeerAssignment(ctx context.Context, arg InsertPeerAssignmentParams) error {
-	_, err := q.db.Exec(ctx, insertPeerAssignment,
-		arg.DeviceID,
-		arg.NodeID,
-		arg.Ipv4,
-		arg.Ipv6,
-	)
-	return err
-}
-
-const insertUsageSample = `-- name: InsertUsageSample :exec
-INSERT INTO usage_samples (device_id, node_id, rx_bytes, tx_bytes) VALUES ($1, $2, $3, $4)
-`
-
-type InsertUsageSampleParams struct {
-	DeviceID int64
-	NodeID   int64
-	RxBytes  int64
-	TxBytes  int64
-}
-
-func (q *Queries) InsertUsageSample(ctx context.Context, arg InsertUsageSampleParams) error {
-	_, err := q.db.Exec(ctx, insertUsageSample,
-		arg.DeviceID,
-		arg.NodeID,
-		arg.RxBytes,
-		arg.TxBytes,
-	)
-	return err
-}
-
-const touchNodeLastSeen = `-- name: TouchNodeLastSeen :exec
-UPDATE nodes SET last_seen_at = now() WHERE id = $1
-`
-
-func (q *Queries) TouchNodeLastSeen(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, touchNodeLastSeen, id)
-	return err
+// Soft revoke (D-017). Call DeletePeerAssignmentsForDevice in the same transaction.
+func (q *Queries) RevokeDevice(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeDevice, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

@@ -11,8 +11,8 @@ WHERE pa.node_id = $1
 -- name: ListUsedIPv4ForNode :many
 SELECT ipv4 FROM peer_assignments WHERE node_id = $1;
 
--- name: CountActiveDevicesForUser :one
-SELECT count(*) FROM devices WHERE user_id = $1 AND revoked_at IS NULL;
+-- name: InsertPeerAssignment :exec
+INSERT INTO peer_assignments (device_id, node_id, ipv4, ipv6) VALUES ($1, $2, $3, $4);
 
--- name: GetNodeByTokenHash :one
-SELECT * FROM nodes WHERE agent_token_hash = $1;
+-- name: DeletePeerAssignmentsForDevice :exec
+DELETE FROM peer_assignments WHERE device_id = $1;

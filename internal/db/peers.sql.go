@@ -10,39 +10,34 @@ import (
 	"net/netip"
 )
 
-const countActiveDevicesForUser = `-- name: CountActiveDevicesForUser :one
-SELECT count(*) FROM devices WHERE user_id = $1 AND revoked_at IS NULL
+const deletePeerAssignmentsForDevice = `-- name: DeletePeerAssignmentsForDevice :exec
+DELETE FROM peer_assignments WHERE device_id = $1
 `
 
-func (q *Queries) CountActiveDevicesForUser(ctx context.Context, userID int64) (int64, error) {
-	row := q.db.QueryRow(ctx, countActiveDevicesForUser, userID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+func (q *Queries) DeletePeerAssignmentsForDevice(ctx context.Context, deviceID int64) error {
+	_, err := q.db.Exec(ctx, deletePeerAssignmentsForDevice, deviceID)
+	return err
 }
 
-const getNodeByTokenHash = `-- name: GetNodeByTokenHash :one
-SELECT id, name, region, public_ip4, public_ip6, wg_port, wg_public_key, ipv4_cidr, ipv6_cidr, agent_token_hash, last_seen_at, created_at FROM nodes WHERE agent_token_hash = $1
+const insertPeerAssignment = `-- name: InsertPeerAssignment :exec
+INSERT INTO peer_assignments (device_id, node_id, ipv4, ipv6) VALUES ($1, $2, $3, $4)
 `
 
-func (q *Queries) GetNodeByTokenHash(ctx context.Context, agentTokenHash []byte) (Node, error) {
-	row := q.db.QueryRow(ctx, getNodeByTokenHash, agentTokenHash)
-	var i Node
-	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.Region,
-		&i.PublicIp4,
-		&i.PublicIp6,
-		&i.WgPort,
-		&i.WgPublicKey,
-		&i.Ipv4Cidr,
-		&i.Ipv6Cidr,
-		&i.AgentTokenHash,
-		&i.LastSeenAt,
-		&i.CreatedAt,
+type InsertPeerAssignmentParams struct {
+	DeviceID int64
+	NodeID   int64
+	Ipv4     netip.Addr
+	Ipv6     netip.Addr
+}
+
+func (q *Queries) InsertPeerAssignment(ctx context.Context, arg InsertPeerAssignmentParams) error {
+	_, err := q.db.Exec(ctx, insertPeerAssignment,
+		arg.DeviceID,
+		arg.NodeID,
+		arg.Ipv4,
+		arg.Ipv6,
 	)
-	return i, err
+	return err
 }
 
 const listDesiredPeersForNode = `-- name: ListDesiredPeersForNode :many
