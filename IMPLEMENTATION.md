@@ -128,7 +128,7 @@ When this passes, the networking is proven. Remove the hand-added peer and write
 As built:
 - Module `github.com/xiinthanh/singleton-vpn`; `cmd/api`, `cmd/agent`, `cmd/vpnctl` print a placeholder; `internal/{agentapi,api,ipam,wg}` hold a `doc.go` each. `internal/db/` and `migrations/` appear in Step 3 (Git doesn't track empty folders).
 - Libraries (`pgx`, `wgctrl`, QR) are added in the step whose code first imports them; `go mod tidy` would remove them otherwise.
-- goose is a Go tool (`go tool goose`). It pulls in drivers for every database; Step 3 may switch to running migrations from the API through goose's library instead.
+- goose is a Go tool (`go tool goose`). It pulls in drivers for every database; Step 4 runs migrations from the API through goose's library instead (see Step 3).
 - sqlc runs in Docker, pinned to 1.31.1: `./scripts/sqlc.ps1 generate` (native Windows builds need a C compiler).
 - Local Postgres: `deploy/compose.dev.yml`, on host port **5433** (a locally installed PostgreSQL may hold 5432). Settings in `.env` (ignored), template in `.env.example`.
 
@@ -151,9 +151,20 @@ deploy/             docker-compose.yml, agent.service, Unbound and nftables file
 - Run Postgres locally with Docker Desktop.
 - **On Windows:** the API and `vpnctl` build and run normally. The agent needs Linux, so build it with `GOOS=linux GOARCH=amd64 go build ./cmd/agent` and test it on the VPS or in WSL2.
 
-### Step 3: Database schema (one evening)
+### Step 3: Database schema (one evening) ✅ done 2026-12-02
 
-Use the full multi-tenant schema even though there's one user (D-012):
+As built (conventions and reasoning in D-017):
+- One migration, `migrations/00001_init.sql`. sqlc config in `sqlc.yaml`, queries in `internal/db/queries/`, generated code in `internal/db/` (regenerate with `./scripts/sqlc.ps1 generate`, don't edit by hand).
+- Migrations run locally with `go tool goose -dir migrations up` (also `down`, `status`), with `GOOSE_DRIVER=postgres` and `GOOSE_DBSTRING` set to `DATABASE_URL` from `.env`. Step 4 embeds `migrations/` and applies them at API startup through goose's library, so the VPS doesn't need the CLI.
+- Additions to the table below: `devices.revoked_at` (soft revoke), `created_at` on `nodes` and `subscriptions`.
+- Constraints: one active subscription per user; node ranges can't overlap; WireGuard keys and public IPs are format-checked; active device names are unique per user.
+- NULL means "no limit" for `data_cap_bytes`, `speed_mbps` and `allowed_regions`.
+- `usage_samples` stores raw cumulative counters (`rx` = device upload). Usage is computed from deltas when read.
+- `ipam.Next` returns the lowest free offset (2–1022 in a `/22`); the IPv6 address uses the same offset (`10.8.0.5` ↔ `fdcd:4e3c:591b:1::5`). Step 4 retries the allocation if the insert hits the unique constraint (SQLSTATE `23505`).
+- Only the `personal` plan is seeded in the migration. Your user and subscription come from `vpnctl user create` (Step 6), so no email address is committed.
+- The VS Code SQL Server extension reports valid Postgres syntax as errors; set `mssql.intelliSense.enableErrorChecking` to `false` for this workspace.
+
+Original plan, for reference. Use the full multi-tenant schema even though there's one user (D-012):
 
 | Table | Columns |
 |---|---|

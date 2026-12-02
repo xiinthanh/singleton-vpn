@@ -28,6 +28,7 @@ Records the options considered and the decisions made for this project. See [PLA
 | D-014 | Hosting: one small Vultr VPS in the US to start | Accepted |
 | D-015 | Clients: official WireGuard apps first | Accepted |
 | D-016 | Phase 0 foundations: OS, port, address pools, auth, device keys | Accepted |
+| D-017 | Schema conventions: soft revoke, NULL = unlimited, mirrored IPv6 offsets, raw usage counters | Accepted |
 
 ---
 
@@ -313,6 +314,30 @@ Records the options considered and the decisions made for this project. See [PLA
   - `nodes` stores `ipv4_cidr`, `ipv6_cidr` and `wg_port` (the advertised port, 443). `devices` has no `private_key` column. `peer_assignments` holds one IPv4 and one IPv6 address per device per node.
   - A lost config means revoking the device and adding it again with a new keypair.
   - With only a ULA IPv6 address, many clients prefer IPv4 for dual-stack sites, so test-ipv6.com may report "IPv4 preferred". That is expected; the D-010 requirement is that no IPv6 leaves outside the tunnel, which `AllowedIPs = ::/0` ensures.
+
+## D-017: Schema conventions
+
+- **Status:** Accepted (2026-12-02)
+- **Context:** the Phase 0 schema (IMPLEMENTATION.md, Phase 0, Step 3) is built for hundreds of users (D-012). Some choices in it aren't visible from the table list and get expensive to change once real devices and usage data exist.
+- **Decision:**
+
+  | Item | Choice |
+  |---|---|
+  | Revoking a device | Soft revoke: set `devices.revoked_at` and delete its `peer_assignments` row. The device row and its usage history stay |
+  | "No limit" on a plan | `NULL` in `data_cap_bytes`, `speed_mbps` and `allowed_regions`; an empty region list is rejected |
+  | Peer IPv6 address | Same host offset as the IPv4 address (`10.8.0.5` ↔ `fdcd:4e3c:591b:1::5`) |
+  | Usage data | Raw cumulative WireGuard counters; usage is computed from deltas when read |
+  | Integrity rules | Enforced in the database as well as in Go: non-overlapping node ranges, WireGuard key format, IP family and prefix length, one active subscription per user, unique active device names per user |
+  | IDs | `bigint` identity columns |
+
+- **Options and reasoning:**
+  - **Revoking:** a hard delete is simpler but removes the device's usage. Once data caps are enforced, a user could reset their usage by revoking and re-adding a device. Deleting the assignment still frees the IP immediately. Cost: "active device" queries must filter `revoked_at IS NULL`.
+  - **NULL = unlimited:** one rule for every limit instead of sentinel values (`0`, `-1`, a list of every region). An empty region list could mean "none" or "all", so it isn't allowed.
+  - **Mirrored IPv6 offset:** IPv4 is the scarce range, and a `/64` fits any offset, so only IPv4 needs a free-address search and the IPv6 unique constraint can't fail on its own. Address pairs are easy to match in `wg show`, and it matches the Step 1 hand setup.
+  - **Raw counters:** counters reset to 0 when a peer or the interface is recreated. If the agent stored deltas, a restart, lost sample or agent bug would silently corrupt the data. Raw values keep the reset handling in one place in the API, where it can be fixed and re-run over old samples. Cost: about 29k rows/day at 10 devices every 30 s, so add retention or roll-ups before hundreds of users.
+  - **Database constraints:** the API validates first for clear errors; the constraints catch bugs and manual edits. Overlapping node ranges would hand out duplicate IPs, and a malformed key would make `wgctrl` reject it on the node.
+  - **IDs:** UUIDs hide row counts and can't be guessed, which matters once user-facing routes expose IDs. In Phase 0 only the admin sees IDs, and short integers are easier to type in `vpnctl device revoke <id>`.
+- **Revisit when:** user-facing routes expose IDs (Phase 2a); data caps are enforced (usage roll-ups and retention); a transport other than WireGuard is added (the key check is WireGuard-specific, D-009).
 
 ---
 
