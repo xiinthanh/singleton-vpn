@@ -22,6 +22,7 @@ table inet vpn_nat {
   chain postrouting {
     type nat hook postrouting priority srcnat;
     # Tunnel traffic leaves with the server's public address.
+    # Fleet ranges from D-016; must match ipam.Fleet4/Fleet6 in internal/ipam/ipam.go.
     oifname "enp1s0" ip  saddr 10.8.0.0/16           masquerade
     oifname "enp1s0" ip6 saddr fdcd:4e3c:591b::/48   masquerade
   }

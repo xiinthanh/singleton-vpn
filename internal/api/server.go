@@ -22,18 +22,19 @@ func New(pool *pgxpool.Pool, subs subscriptions.Service, adminToken string) *Ser
 
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", s.healthz)
+	admin := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireAdmin(h)) }
+	agent := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireAgent(h)) }
 
-	// vpnctl. Part 4 wraps these in admin-token auth.
-	mux.HandleFunc("POST /v1/admin/users", notImplemented)
-	mux.HandleFunc("POST /v1/admin/nodes", notImplemented)
-	mux.HandleFunc("POST /v1/admin/devices", notImplemented)
-	mux.HandleFunc("GET /v1/admin/devices", notImplemented)
-	mux.HandleFunc("DELETE /v1/admin/devices/{id}", notImplemented)
+	mux.HandleFunc("GET /healthz", s.healthz) // no auth: Docker healthcheck
 
-	// Node agent. Part 4 wraps these in agent-token auth.
-	mux.HandleFunc("GET "+agentapi.PeersPath, notImplemented)
-	mux.HandleFunc("POST "+agentapi.UsagePath, notImplemented)
+	admin("POST /v1/admin/users", notImplemented)
+	admin("POST /v1/admin/nodes", s.createNode)
+	admin("POST /v1/admin/devices", notImplemented)
+	admin("GET /v1/admin/devices", notImplemented)
+	admin("DELETE /v1/admin/devices/{id}", notImplemented)
+
+	agent("GET "+agentapi.PeersPath, notImplemented)
+	agent("POST "+agentapi.UsagePath, notImplemented)
 
 	return mux
 }

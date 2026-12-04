@@ -7,6 +7,13 @@ import (
 	"net/netip"
 )
 
+// Fleet ranges (D-016). Every node's ranges must lie inside these.
+// deploy/node/vpn.nft NATs exactly these ranges: change both together.
+var (
+	Fleet4 = netip.MustParsePrefix("10.8.0.0/16")
+	Fleet6 = netip.MustParsePrefix("fdcd:4e3c:591b::/48")
+)
+
 // ErrPoolExhausted means every peer address in the node's range is taken.
 var ErrPoolExhausted = errors.New("ipam: no free addresses in node range")
 
