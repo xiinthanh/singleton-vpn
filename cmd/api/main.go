@@ -14,6 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/xiinthanh/singleton-vpn/internal/api"
+	"github.com/xiinthanh/singleton-vpn/internal/subscriptions"
 	"github.com/xiinthanh/singleton-vpn/migrations"
 )
 
@@ -74,19 +76,9 @@ func run() error {
 		return err
 	}
 
-	// Part 3 replaces this mux with api.Server.Routes().
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		if err := pool.Ping(r.Context()); err != nil {
-			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		w.Write([]byte("ok\n"))
-	})
-
 	srv := &http.Server{
 		Addr:              cfg.listenAddr,
-		Handler:           mux,
+		Handler:           api.New(pool, subscriptions.Postgres{}, cfg.adminToken).Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
