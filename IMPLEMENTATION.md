@@ -160,7 +160,7 @@ As built (conventions and reasoning in D-017):
 - Constraints: one active subscription per user; node ranges can't overlap; WireGuard keys and public IPs are format-checked; active device names are unique per user.
 - NULL means "no limit" for `data_cap_bytes`, `speed_mbps` and `allowed_regions`.
 - `usage_samples` stores raw cumulative counters (`rx` = device upload). Usage is computed from deltas when read.
-- `ipam.Next` returns the lowest free offset (2–1022 in a `/22`); the IPv6 address uses the same offset (`10.8.0.5` ↔ `fdcd:4e3c:591b:1::5`). Step 4 retries the allocation if the insert hits the unique constraint (SQLSTATE `23505`).
+- `ipam.Next` returns the lowest free offset (2–1022 in a `/22`); the IPv6 address uses the same offset (`10.8.0.5` ↔ `fdcd:4e3c:591b:1::5`). Step 4 locks the node while allocating, and retries if the insert still hits the unique constraint (SQLSTATE `23505`).
 - Only the `personal` plan is seeded in the migration. Your user and subscription come from `vpnctl user create` (Step 6), so no email address is committed.
 - The VS Code SQL Server extension reports valid Postgres syntax as errors; set `mssql.intelliSense.enableErrorChecking` to `false` for this workspace.
 
@@ -179,7 +179,20 @@ Original plan, for reference. Use the full multi-tenant schema even though there
 - Make IP assignment a per-node table now, so Phase 1's "IP allocation per node" needs no migration. Allocation skips the network address, the broadcast address and the server's `.1`.
 - Seed one plan, for example `personal` with 10 devices and no caps, plus a subscription for yourself with no end date.
 
-### Step 4: Minimal API (one weekend)
+### Step 4: Minimal API (one weekend) ✅ done 2026-12-10
+
+As built:
+- `cmd/api` reads `DATABASE_URL`, `ADMIN_TOKEN` (at least 32 characters) and `LISTEN_ADDR` (default `127.0.0.1:8080`) from the environment. It applies the embedded migrations at startup (`migrations/migrations.go`) and shuts down cleanly on Ctrl+C or SIGTERM. Locally, load `.env` with `. ./scripts/env.ps1`. `GET /healthz` needs no token (for the Docker healthcheck in Step 7).
+- Packages: `internal/api` (routes, handlers, auth), `internal/agentapi` (types and paths shared with the agent: the API↔agent contract), `internal/subscriptions` (`Service`, the billing boundary; `Postgres` is the Phase 0 implementation).
+- Auth: the admin token is compared in constant time. Agent tokens are 128 random bits, returned once by `POST /v1/admin/nodes` and stored only as a SHA-256; the node is identified by its token alone. Keep the dev node's token in `.env` as `AGENT_TOKEN`.
+- `POST /v1/admin/nodes` only accepts a `/22` inside `10.8.0.0/16` and a `/64` inside `fdcd:4e3c:591b::/48` (`ipam.Fleet4`/`Fleet6`): the ranges `deploy/node/vpn.nft` NATs.
+- `POST /v1/admin/devices` takes `email`, `name` and `public_key`. In one transaction it locks the user's subscription (device limit), locks the node (`PickNode … FOR UPDATE`) and allocates addresses with `ipam.Next`. It returns `device_id`, `addresses`, `dns`, `endpoint` and `server_public_key`. Without the node lock, concurrent adds picked the same address: 9 of 20 failed even with 3 retries. The retry stays as a backstop.
+- Errors are JSON, `{"error": "…"}`: 400 invalid input, 401 bad token, 403 no usable subscription, 404 not found, 409 conflict or device limit, 503 no node or no free address.
+- Soft revoke (D-017): a revoked device's name can be used again, its public key can't.
+- Usage reports skip unknown keys and still record revoked devices, so their last counters aren't lost.
+- Tests: `go test ./... -count=1`, with `TEST_DATABASE_URL` set to a database whose name ends in `_test` (create it once: `CREATE DATABASE vpn_test`). They run the real API against real Postgres and empty every table before each test. Without the variable they're skipped.
+
+Original plan, for reference.
 
 Routes, using Go 1.22+ `net/http` routing:
 
@@ -210,7 +223,7 @@ The agent runs this loop every 30 seconds (D-012):
 1. Call `GET /v1/agent/peers`. If that succeeds, save the result to `/var/lib/vpn-agent/state.json`. If it fails, load the last saved state, so the VPN keeps working while the API is down.
 2. Read the current state with `wgctrl` (`client.Device("wg0")`).
 3. **Compare the two and apply only the changes** with `ConfigureDevice`: add missing peers, update peers whose AllowedIPs changed, and remove extra ones (`Remove: true`). Avoid `ReplacePeers: true`, which briefly drops every connection on each poll.
-4. Post each peer's `ReceiveBytes` and `TransmitBytes` to `/v1/agent/usage`.
+4. Post each peer's `ReceiveBytes` and `TransmitBytes` to `/v1/agent/usage`. **Use the counters read in step 2**, not a new read: a peer removed in step 3 takes its counters with it, and the usage since the last report would be lost.
 
 Run it as a systemd service with `AmbientCapabilities=CAP_NET_ADMIN` instead of as root, and load its token from an `EnvironmentFile`.
 
