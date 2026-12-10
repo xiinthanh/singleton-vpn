@@ -11,8 +11,17 @@ import (
 )
 
 const createNode = `-- name: CreateNode :one
-INSERT INTO nodes (name, region, public_ip4, public_ip6, wg_port, wg_public_key,
-                   ipv4_cidr, ipv6_cidr, agent_token_hash)
+INSERT INTO nodes (
+      name,
+      region,
+      public_ip4,
+      public_ip6,
+      wg_port,
+      wg_public_key,
+      ipv4_cidr,
+      ipv6_cidr,
+      agent_token_hash
+   )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING id, name, region, public_ip4, public_ip6, wg_port, wg_public_key, ipv4_cidr, ipv6_cidr, agent_token_hash, last_seen_at, created_at
 `
@@ -60,7 +69,9 @@ func (q *Queries) CreateNode(ctx context.Context, arg CreateNodeParams) (Node, e
 }
 
 const getNodeByTokenHash = `-- name: GetNodeByTokenHash :one
-SELECT id, name, region, public_ip4, public_ip6, wg_port, wg_public_key, ipv4_cidr, ipv6_cidr, agent_token_hash, last_seen_at, created_at FROM nodes WHERE agent_token_hash = $1
+SELECT id, name, region, public_ip4, public_ip6, wg_port, wg_public_key, ipv4_cidr, ipv6_cidr, agent_token_hash, last_seen_at, created_at
+FROM nodes
+WHERE agent_token_hash = $1
 `
 
 func (q *Queries) GetNodeByTokenHash(ctx context.Context, agentTokenHash []byte) (Node, error) {
@@ -84,11 +95,13 @@ func (q *Queries) GetNodeByTokenHash(ctx context.Context, agentTokenHash []byte)
 }
 
 const pickNode = `-- name: PickNode :one
-SELECT id, name, region, public_ip4, public_ip6, wg_port, wg_public_key, ipv4_cidr, ipv6_cidr, agent_token_hash, last_seen_at, created_at FROM nodes
-WHERE $1::text[] IS NULL
-   OR region = ANY($1::text[])
+SELECT id, name, region, public_ip4, public_ip6, wg_port, wg_public_key, ipv4_cidr, ipv6_cidr, agent_token_hash, last_seen_at, created_at
+FROM nodes
+WHERE $1::text [] IS NULL
+   OR region = ANY($1::text [])
 ORDER BY id
-LIMIT 1
+LIMIT 1 FOR
+UPDATE
 `
 
 // Phase 0: the lowest-id node in one of the allowed regions (NULL = any region).
@@ -113,7 +126,9 @@ func (q *Queries) PickNode(ctx context.Context, regions []string) (Node, error) 
 }
 
 const touchNodeLastSeen = `-- name: TouchNodeLastSeen :exec
-UPDATE nodes SET last_seen_at = now() WHERE id = $1
+UPDATE nodes
+SET last_seen_at = now()
+WHERE id = $1
 `
 
 func (q *Queries) TouchNodeLastSeen(ctx context.Context, id int64) error {

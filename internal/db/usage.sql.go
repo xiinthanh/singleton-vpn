@@ -10,7 +10,10 @@ import (
 )
 
 const getDevicesByPublicKeys = `-- name: GetDevicesByPublicKeys :many
-SELECT id, public_key FROM devices WHERE public_key = ANY($1::text[])
+SELECT id,
+    public_key
+FROM devices
+WHERE public_key = ANY($1::text [])
 `
 
 type GetDevicesByPublicKeysRow struct {

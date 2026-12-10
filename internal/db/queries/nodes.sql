@@ -19,7 +19,8 @@ FROM nodes
 WHERE sqlc.narg(regions)::text [] IS NULL
    OR region = ANY(sqlc.narg(regions)::text [])
 ORDER BY id
-LIMIT 1;
+LIMIT 1 FOR
+UPDATE;
 -- name: GetNodeByTokenHash :one
 SELECT *
 FROM nodes

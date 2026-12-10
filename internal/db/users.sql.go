@@ -10,7 +10,8 @@ import (
 )
 
 const createUser = `-- name: CreateUser :one
-INSERT INTO users (email) VALUES ($1)
+INSERT INTO users (email)
+VALUES ($1)
 RETURNING id, email, created_at
 `
 
@@ -22,7 +23,9 @@ func (q *Queries) CreateUser(ctx context.Context, email string) (User, error) {
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, created_at FROM users WHERE email = $1
+SELECT id, email, created_at
+FROM users
+WHERE email = $1
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {

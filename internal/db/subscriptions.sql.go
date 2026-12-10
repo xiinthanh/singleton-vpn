@@ -39,8 +39,9 @@ func (q *Queries) CreateSubscription(ctx context.Context, arg CreateSubscription
 }
 
 const getPlanByName = `-- name: GetPlanByName :one
-
-SELECT id, name, max_devices, data_cap_bytes, speed_mbps, allowed_regions FROM plans WHERE name = $1
+SELECT id, name, max_devices, data_cap_bytes, speed_mbps, allowed_regions
+FROM plans
+WHERE name = $1
 `
 
 // Only the subscriptions service (the billing boundary, D-012) should call these.
@@ -59,14 +60,19 @@ func (q *Queries) GetPlanByName(ctx context.Context, name string) (Plan, error) 
 }
 
 const lockUsableSubscription = `-- name: LockUsableSubscription :one
-SELECT s.id, p.max_devices, p.allowed_regions
+SELECT s.id,
+  p.max_devices,
+  p.allowed_regions
 FROM subscriptions s
-JOIN plans p ON p.id = s.plan_id
+  JOIN plans p ON p.id = s.plan_id
 WHERE s.user_id = $1
   AND s.status = 'active'
   AND s.starts_at <= now()
-  AND (s.expires_at IS NULL OR s.expires_at > now())
-FOR UPDATE OF s
+  AND (
+    s.expires_at IS NULL
+    OR s.expires_at > now()
+  ) FOR
+UPDATE OF s
 `
 
 type LockUsableSubscriptionRow struct {
@@ -85,7 +91,9 @@ func (q *Queries) LockUsableSubscription(ctx context.Context, userID int64) (Loc
 }
 
 const setSubscriptionStatus = `-- name: SetSubscriptionStatus :execrows
-UPDATE subscriptions SET status = $2 WHERE id = $1
+UPDATE subscriptions
+SET status = $2
+WHERE id = $1
 `
 
 type SetSubscriptionStatusParams struct {

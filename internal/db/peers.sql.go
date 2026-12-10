@@ -11,7 +11,8 @@ import (
 )
 
 const deletePeerAssignmentsForDevice = `-- name: DeletePeerAssignmentsForDevice :exec
-DELETE FROM peer_assignments WHERE device_id = $1
+DELETE FROM peer_assignments
+WHERE device_id = $1
 `
 
 func (q *Queries) DeletePeerAssignmentsForDevice(ctx context.Context, deviceID int64) error {
@@ -20,7 +21,8 @@ func (q *Queries) DeletePeerAssignmentsForDevice(ctx context.Context, deviceID i
 }
 
 const insertPeerAssignment = `-- name: InsertPeerAssignment :exec
-INSERT INTO peer_assignments (device_id, node_id, ipv4, ipv6) VALUES ($1, $2, $3, $4)
+INSERT INTO peer_assignments (device_id, node_id, ipv4, ipv6)
+VALUES ($1, $2, $3, $4)
 `
 
 type InsertPeerAssignmentParams struct {
@@ -41,14 +43,20 @@ func (q *Queries) InsertPeerAssignment(ctx context.Context, arg InsertPeerAssign
 }
 
 const listDesiredPeersForNode = `-- name: ListDesiredPeersForNode :many
-SELECT d.public_key, pa.ipv4, pa.ipv6
+SELECT d.public_key,
+  pa.ipv4,
+  pa.ipv6
 FROM peer_assignments pa
-JOIN devices d       ON d.id = pa.device_id
-JOIN subscriptions s ON s.user_id = d.user_id AND s.status = 'active'
+  JOIN devices d ON d.id = pa.device_id
+  JOIN subscriptions s ON s.user_id = d.user_id
+  AND s.status = 'active'
 WHERE pa.node_id = $1
   AND d.revoked_at IS NULL
   AND s.starts_at <= now()
-  AND (s.expires_at IS NULL OR s.expires_at > now())
+  AND (
+    s.expires_at IS NULL
+    OR s.expires_at > now()
+  )
 `
 
 type ListDesiredPeersForNodeRow struct {
@@ -78,7 +86,9 @@ func (q *Queries) ListDesiredPeersForNode(ctx context.Context, nodeID int64) ([]
 }
 
 const listUsedIPv4ForNode = `-- name: ListUsedIPv4ForNode :many
-SELECT ipv4 FROM peer_assignments WHERE node_id = $1
+SELECT ipv4
+FROM peer_assignments
+WHERE node_id = $1
 `
 
 func (q *Queries) ListUsedIPv4ForNode(ctx context.Context, nodeID int64) ([]netip.Addr, error) {

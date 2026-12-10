@@ -13,7 +13,10 @@ import (
 )
 
 const countActiveDevicesForUser = `-- name: CountActiveDevicesForUser :one
-SELECT count(*) FROM devices WHERE user_id = $1 AND revoked_at IS NULL
+SELECT count(*)
+FROM devices
+WHERE user_id = $1
+    AND revoked_at IS NULL
 `
 
 func (q *Queries) CountActiveDevicesForUser(ctx context.Context, userID int64) (int64, error) {
@@ -24,7 +27,8 @@ func (q *Queries) CountActiveDevicesForUser(ctx context.Context, userID int64) (
 }
 
 const createDevice = `-- name: CreateDevice :one
-INSERT INTO devices (user_id, name, public_key) VALUES ($1, $2, $3)
+INSERT INTO devices (user_id, name, public_key)
+VALUES ($1, $2, $3)
 RETURNING id, user_id, name, public_key, transport, created_at, revoked_at
 `
 
@@ -50,11 +54,18 @@ func (q *Queries) CreateDevice(ctx context.Context, arg CreateDeviceParams) (Dev
 }
 
 const listDevices = `-- name: ListDevices :many
-SELECT d.id, u.email, d.name, d.public_key, d.created_at, d.revoked_at,
-       pa.node_id, pa.ipv4, pa.ipv6
+SELECT d.id,
+    u.email,
+    d.name,
+    d.public_key,
+    d.created_at,
+    d.revoked_at,
+    pa.node_id,
+    pa.ipv4,
+    pa.ipv6
 FROM devices d
-JOIN users u ON u.id = d.user_id
-LEFT JOIN peer_assignments pa ON pa.device_id = d.id
+    JOIN users u ON u.id = d.user_id
+    LEFT JOIN peer_assignments pa ON pa.device_id = d.id
 ORDER BY d.id
 `
 
@@ -102,7 +113,10 @@ func (q *Queries) ListDevices(ctx context.Context) ([]ListDevicesRow, error) {
 }
 
 const revokeDevice = `-- name: RevokeDevice :execrows
-UPDATE devices SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL
+UPDATE devices
+SET revoked_at = now()
+WHERE id = $1
+    AND revoked_at IS NULL
 `
 
 // Soft revoke (D-017). Call DeletePeerAssignmentsForDevice in the same transaction.
