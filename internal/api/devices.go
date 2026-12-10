@@ -100,6 +100,8 @@ func (s *Server) addDevice(ctx context.Context, req createDeviceRequest) (device
 			return errStatus(http.StatusConflict, fmt.Sprintf("device limit reached (%d)", sub.MaxDevices))
 		}
 
+		// Locks the node until commit: concurrent adds on this node take turns, so
+		// they can't pick the same address. The retry in createDevice stays as a backstop.
 		node, err := q.PickNode(ctx, sub.AllowedRegions) // nil regions = any node
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errStatus(http.StatusServiceUnavailable, "no node available for this plan")
