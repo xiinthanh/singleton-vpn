@@ -337,7 +337,7 @@ Records the options considered and the decisions made for this project. See [PLA
   - **Raw counters:** counters reset to 0 when a peer or the interface is recreated. If the agent stored deltas, a restart, lost sample or agent bug would silently corrupt the data. Raw values keep the reset handling in one place in the API, where it can be fixed and re-run over old samples. Cost: about 29k rows/day at 10 devices every 30 s, so add retention or roll-ups before hundreds of users.
   - **Database constraints:** the API validates first for clear errors; the constraints catch bugs and manual edits. Overlapping node ranges would hand out duplicate IPs, and a malformed key would make `wgctrl` reject it on the node.
   - **IDs:** UUIDs hide row counts and can't be guessed, which matters once user-facing routes expose IDs. In Phase 0 only the admin sees IDs, and short integers are easier to type in `vpnctl device revoke <id>`.
-- **Revisit when:** user-facing routes expose IDs (Phase 2a); data caps are enforced (usage roll-ups and retention); a transport other than WireGuard is added (the key check is WireGuard-specific, D-009).
+- **Revisit when:** user-facing routes expose IDs (Phase 2a); data caps are enforced (usage roll-ups and retention); a transport other than WireGuard is added (the key check is WireGuard-specific, D-009); a second node is added (`POST /v1/agent/usage` looks keys up across all devices, so a node could report usage for another node's devices. Restricting it to the node's own devices means keeping released assignments, e.g. a `released_at` column instead of deleting the row on revoke).
 
 ---
 
