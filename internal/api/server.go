@@ -27,14 +27,14 @@ func (s *Server) Routes() http.Handler {
 
 	mux.HandleFunc("GET /healthz", s.healthz) // no auth: Docker healthcheck
 
-	admin("POST /v1/admin/users", notImplemented)
+	admin("POST /v1/admin/users", s.createUser)
 	admin("POST /v1/admin/nodes", s.createNode)
-	admin("POST /v1/admin/devices", notImplemented)
-	admin("GET /v1/admin/devices", notImplemented)
-	admin("DELETE /v1/admin/devices/{id}", notImplemented)
+	admin("POST /v1/admin/devices", s.createDevice)
+	admin("GET /v1/admin/devices", s.listDevices)
+	admin("DELETE /v1/admin/devices/{id}", s.revokeDevice)
 
-	agent("GET "+agentapi.PeersPath, notImplemented)
-	agent("POST "+agentapi.UsagePath, notImplemented)
+	agent("GET "+agentapi.PeersPath, s.agentPeers)
+	agent("POST "+agentapi.UsagePath, s.agentUsage)
 
 	return mux
 }
@@ -45,8 +45,4 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-}
-
-func notImplemented(w http.ResponseWriter, r *http.Request) {
-	writeError(w, http.StatusNotImplemented, "not implemented")
 }
