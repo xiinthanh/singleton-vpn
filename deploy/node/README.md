@@ -1,8 +1,8 @@
 # VPN node setup
 
-How to turn a fresh Ubuntu 24.04 VPS into a VPN node. This is the manual version of Phase 0, Step 1 in [IMPLEMENTATION.md](../../IMPLEMENTATION.md); Phase 1 turns it into a one-command setup. Decisions are in [DECISION.md](../../DECISION.md).
+How to turn a fresh Ubuntu 24.04 VPS into a VPN node. This is the manual version of Phase 0, Step 1 in [IMPLEMENTATION.md](../../IMPLEMENTATION.md), plus installing the node agent from Step 5; Phase 1 turns it into a one-command setup. Decisions are in [DECISION.md](../../DECISION.md).
 
-Tested on node 1 (Vultr, 2026-12-01): leak tests passed (D-010).
+Tested on node 1 (Vultr, 2026-12-01): leak tests passed (D-010). Node agent tested on node 1 on 2026-12-20 (section 11).
 
 ## Files
 
@@ -14,6 +14,8 @@ Tested on node 1 (Vultr, 2026-12-01): leak tests passed (D-010).
 | [vpn-nft.service](vpn-nft.service) | `/etc/systemd/system/vpn-nft.service` | Loads `vpn.nft` at boot |
 | [wg0.conf](wg0.conf) | `/etc/wireguard/wg0.conf` | WireGuard interface, no peers |
 | [unbound-vpn.conf](unbound-vpn.conf) | `/etc/unbound/unbound.conf.d/vpn.conf` | DNS resolver for VPN clients |
+| [vpn-agent.service](vpn-agent.service) | `/etc/systemd/system/vpn-agent.service` | Node agent: syncs peers from the API every 30s |
+| [agent.env.example](agent.env.example) | `/etc/vpn-agent/agent.env` | Agent settings; you add the token on the node |
 
 No file here contains a secret. The server's private key is generated on the node and never leaves it (keep a copy in the password manager, D-016).
 
@@ -146,6 +148,75 @@ sudo reboot
 ```
 After logging back in, all of these still hold: `sudo ufw status`, `sudo nft list tables`, `sysctl net.ipv4.ip_forward`, `ip -br a show wg0`, `systemctl status unbound`.
 
+### 11. Node agent
+
+The agent (IMPLEMENTATION.md, Step 5) needs the API reachable at `API_URL` and this node registered in it. Until the API is deployed on the node (Step 7), run it on your computer and forward it to the node:
+```powershell
+. ./scripts/env.ps1; go run ./cmd/api                  # terminal 1
+ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -R 8080:127.0.0.1:8080 vpnadmin@<server IPv4>   # terminal 2
+```
+The node then sees the API at `127.0.0.1:8080`, the same address it will have after Step 7. Run node commands in a separate, plain `ssh` session. About the forwarding session:
+- `-N` opens no shell; stop it with **Ctrl+C**. A shell session with forwarding hangs on `exit`, because the agent keeps its connection to the API open (`Enter ~ .` force-closes it).
+- **Turning on the VPN on the same computer breaks it:** the SSH connection moves into the tunnel with a new source address, and the old one dies. Stop the forwarding *before* activating the VPN, then start it again; it then runs through the VPN, which works.
+- If a connection died anyway, the node may keep the old `sshd` holding port 8080 for a while, and `ExitOnForwardFailure` makes the new forwarding exit with `remote port forwarding failed`. Find it with `sudo ss -ltnp 'sport = :8080'`, check its start time with `ps -o pid,lstart,cmd -p <pid>`, and `sudo kill` it.
+- While the forwarding is down the agent keeps the last peer list, so changes made in the API (new or revoked devices) reach the node only once it's back.
+
+**Register the node** (once; `vpnctl node add` replaces this in Step 6). From your computer, with `ADMIN_TOKEN` loaded:
+```powershell
+$body = @{
+  name = "us-1"; region = "us-central"
+  public_ip4 = "<server IPv4>"; public_ip6 = "<server IPv6>"
+  wg_public_key = "<server.pub>"
+  ipv4_cidr = "10.8.0.0/22"; ipv6_cidr = "fdcd:4e3c:591b:1::/64"
+} | ConvertTo-Json
+Invoke-RestMethod -Method Post http://127.0.0.1:8080/v1/admin/nodes `
+  -Headers @{ Authorization = "Bearer $env:ADMIN_TOKEN" } -ContentType application/json -Body $body
+```
+The response contains `agent_token`, shown only this once; the API stores only its hash. Save it in the password manager. Afterwards the only other copy is `/etc/vpn-agent/agent.env` on the node, and there is no route to issue a new one yet.
+
+**Build and copy** (from the repo root):
+```powershell
+$env:GOOS = "linux"; $env:GOARCH = "amd64"; go build -o bin/vpn-agent ./cmd/agent; Remove-Item Env:GOOS, Env:GOARCH
+scp bin/vpn-agent deploy/node/vpn-agent.service deploy/node/agent.env.example vpnadmin@<server IPv4>:~/node/
+```
+
+**Install** (on the node, in `~/node`):
+```bash
+sudo install -m 755 vpn-agent /usr/local/bin/vpn-agent
+sudo install -d -m 700 /etc/vpn-agent
+sudo install -m 600 agent.env.example /etc/vpn-agent/agent.env
+sudo nano /etc/vpn-agent/agent.env                     # set AGENT_TOKEN
+sudo install -m 644 vpn-agent.service /etc/systemd/system/vpn-agent.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now vpn-agent
+journalctl -u vpn-agent -f                             # "agent started", no errors
+```
+
+**Check:**
+```bash
+ps -o user,cmd -C vpn-agent                            # user vpn-agent, not root
+sudo cat /var/lib/vpn-agent/state.json                 # this node's peers from the API
+sudo wg show wg0                                       # the same peers
+systemd-analyze security vpn-agent                     # node 1: 1.7 OK
+```
+Each of these shows in `journalctl -u vpn-agent -f` within 30 seconds (all passed on node 1, 2026-12-20):
+- Add a device through the API: it appears in `wg show wg0`, log `peers changed added=1`. Usage rows appear in `usage_samples` every 30 seconds, with growing counters once traffic flows.
+- Stop the forwarding: `api unreachable, using last known peers`, once, and the peers stay. `sudo systemctl restart vpn-agent` logs `loaded saved state`; the peers still stay.
+- Start the forwarding again: `api reachable again`.
+- `sudo systemctl restart wg-quick@wg0`: the peers are gone for a moment, then `added=…` puts them back.
+- `sudo wg set wg0 peer "$(wg genkey | wg pubkey)" allowed-ips 10.8.0.99/32`: `removed=1`.
+- Revoke the device through the API: `removed=1`, and that device's tunnel stops passing traffic (the app still shows it as active).
+
+**Kernel test** (optional; runs the peer sync against a scratch interface, never `wg0`). Build it on your computer with `$env:GOOS = "linux"; $env:GOARCH = "amd64"; go test -c -o bin/wg.test ./internal/wg`, copy it to `~/node`, then on the node:
+```bash
+chmod +x wg.test                                       # scp from Windows drops the executable bit
+sudo ip link add wgtest type wireguard
+sudo WG_TEST_INTERFACE=wgtest ./wg.test -test.run Kernel -test.v   # --- PASS: TestKernel
+sudo ip link del wgtest
+```
+
+Updating the agent later: copy the new binary, `sudo install -m 755 vpn-agent /usr/local/bin/vpn-agent`, `sudo systemctl restart vpn-agent`. Tunnels stay up during the restart.
+
 ## Testing with a client (before the agent exists)
 
 Create a tunnel in the official WireGuard app (it generates the device's keys), then add it on the node:
@@ -165,7 +236,7 @@ Endpoint = <server IPv4>:443
 AllowedIPs = 0.0.0.0/0, ::/0
 PersistentKeepalive = 25
 ```
-Peers added with `wg set` are lost when `wg-quick@wg0` restarts or the node reboots; the agent re-adds peers automatically once it exists.
+Peers added with `wg set` are lost when `wg-quick@wg0` restarts or the node reboots. **Once the agent runs, it also removes them within 30 seconds**, because the agent owns the peer list: stop it first (`sudo systemctl stop vpn-agent`) to test this way, or add the device through the API instead.
 
 Then run the leak tests: ipleak.net, dnsleaktest.com (extended) and test-ipv6.com must show only the node's addresses.
 
@@ -177,3 +248,8 @@ Then run the leak tests: ipleak.net, dnsleaktest.com (extended) and test-ipv6.co
 | Handshake, no internet | `ip_forward` = 1; ufw route rule `wg0 → enp1s0`; masquerade uses the right interface |
 | IPs work, names don't | ufw `53 on wg0`; `systemctl status unbound` |
 | IPv4 works, IPv6 doesn't | `ping -6` from the node; IPv6 forwarding = 1; `ip6 ... masquerade` loaded |
+| Agent: `api: 401` | `AGENT_TOKEN` in `/etc/vpn-agent/agent.env` matches the token from registering the node |
+| Agent: `api unreachable` at start | API running; for now the `ssh -R` tunnel is open (`curl http://127.0.0.1:8080/healthz` on the node) |
+| Agent: `read wg0: ... file does not exist` | `systemctl status wg-quick@wg0` |
+| Agent: `operation not permitted` | The unit is the one from this folder (`AmbientCapabilities=CAP_NET_ADMIN`); `systemctl cat vpn-agent` |
+| Peer added by hand disappears | Expected: the agent removes peers the API doesn't list |

@@ -1,0 +1,69 @@
+# /etc/systemd/system/vpn-agent.service
+# The node agent: every 30s it fetches this node's peers from the API and
+# applies them to wg0 (IMPLEMENTATION.md, Step 5). wg-quick owns wg0 itself;
+# the agent only adds and removes peers.
+#
+# Runs as a throwaway system user with CAP_NET_ADMIN only, not as root.
+# Its token is in /etc/vpn-agent/agent.env (root, mode 600); systemd reads
+# that file before dropping privileges, so the agent can't read it itself.
+# The last peer list is kept in /var/lib/vpn-agent/state.json, so the
+# peers survive an API outage and agent restarts.
+#
+# Install: see "11. Node agent" in README.md.
+
+[Unit]
+Description=VPN node agent (syncs WireGuard peers from the API)
+# Start after wg0 exists. Not BindsTo: a wg-quick restart must not stop the
+# agent; it re-adds the peers on its next poll.
+Wants=wg-quick@wg0.service network-online.target
+After=wg-quick@wg0.service network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/vpn-agent
+EnvironmentFile=/etc/vpn-agent/agent.env
+Restart=always
+RestartSec=5
+
+# Identity and state. StateDirectory creates /var/lib/vpn-agent for the
+# dynamic user and sets STATE_DIRECTORY, which the agent uses by default.
+DynamicUser=yes
+StateDirectory=vpn-agent
+StateDirectoryMode=0700
+UMask=0077
+
+# CAP_NET_ADMIN is what WireGuard's netlink interface requires, for reading
+# peers as well as changing them. Nothing else is granted.
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+
+# Sandboxing. The agent needs the network (API over TCP, WireGuard over
+# netlink) and its state directory; nothing else.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+# Not ~@resources: the Go runtime raises its open-file limit with setrlimit
+# at startup. Blocked calls fail with EPERM instead of killing the process.
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
