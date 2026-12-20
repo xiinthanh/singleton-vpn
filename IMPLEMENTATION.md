@@ -216,9 +216,19 @@ Plan enforcement in Phase 0:
 
 Changes to subscription state go through one Go interface (for example `subscriptions.Service`). This is the billing boundary from D-012, where Stripe or Paddle webhooks plug in later.
 
-### Step 5: Node agent (one weekend)
+### Step 5: Node agent (one weekend) ✅ done 2026-12-20
 
-The agent runs this loop every 30 seconds (D-012):
+As built (install and checks in [deploy/node/README.md](deploy/node/README.md), section 11):
+- `internal/wg`: `Plan` compares the API's list with the interface and returns only the adds, AllowedIPs updates and removals (AllowedIPs compared as sets, IPv4 normalized). Desired peers with an unparseable key are skipped and logged instead of blocking the other changes. `Interface.Sync` reads, plans and applies in one `ConfigureDevice` call, and returns the peers as read *before* the change, which is where usage counters come from.
+- `cmd/agent` reads `AGENT_TOKEN` (required), `API_URL` (default `http://127.0.0.1:8080`), `WG_INTERFACE` (`wg0`), `STATE_FILE` (`$STATE_DIRECTORY/state.json`) and `POLL_INTERVAL` (`30s`). It polls once at startup, then on every interval; each round times out after two thirds of the interval.
+- Only an explicit `{"peers":[]}` means "remove every peer". Any other failure (network, non-2xx, a body without a `peers` list) falls back to the last list: in memory, else `state.json`. With neither, the interface is left alone.
+- `state.json` is written atomically (temp file, fsync, rename, fsync directory), and only when the list changes; a failed save is retried on the next round.
+- Usage is reported only in rounds where the API answered; the counters are cumulative, so nothing is lost. The report also serves as the node's heartbeat (`last_seen_at`).
+- Logging is change-based: API down/back and sync errors are logged once, not every 30 seconds. A 401/403 is logged as an error.
+- systemd unit `deploy/node/vpn-agent.service`: `DynamicUser`, only `CAP_NET_ADMIN` (WireGuard needs it even to read peers), `StateDirectory=vpn-agent`, token in `/etc/vpn-agent/agent.env`. The seccomp filter must not deny `@resources`: the Go runtime calls `setrlimit` at startup. `systemd-analyze security` scores 1.7.
+- Tested on node 1 with the API on the dev machine, forwarded with `ssh -N -R 8080:127.0.0.1:8080`. Things learned: the WireGuard app on the same machine routes that SSH session through the tunnel, so the forwarding dies when the VPN turns on; a dead session can leave the node's `sshd` holding port 8080 (`ExitOnForwardFailure=yes` makes that visible); and while the forwarding is down the agent correctly keeps the old list, so a revoke only takes effect once it's back. None of this applies after Step 7, when the API runs on the node.
+
+Original plan, for reference. The agent runs this loop every 30 seconds (D-012):
 
 1. Call `GET /v1/agent/peers`. If that succeeds, save the result to `/var/lib/vpn-agent/state.json`. If it fails, load the last saved state, so the VPN keeps working while the API is down.
 2. Read the current state with `wgctrl` (`client.Device("wg0")`).

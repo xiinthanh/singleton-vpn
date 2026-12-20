@@ -2,7 +2,7 @@
 
 How to turn a fresh Ubuntu 24.04 VPS into a VPN node. This is the manual version of Phase 0, Step 1 in [IMPLEMENTATION.md](../../IMPLEMENTATION.md), plus installing the node agent from Step 5; Phase 1 turns it into a one-command setup. Decisions are in [DECISION.md](../../DECISION.md).
 
-Tested on node 1 (Vultr, 2026-12-01): leak tests passed (D-010).
+Tested on node 1 (Vultr, 2026-12-01): leak tests passed (D-010). Node agent tested on node 1 on 2026-12-20 (section 11).
 
 ## Files
 
@@ -153,9 +153,13 @@ After logging back in, all of these still hold: `sudo ufw status`, `sudo nft lis
 The agent (IMPLEMENTATION.md, Step 5) needs the API reachable at `API_URL` and this node registered in it. Until the API is deployed on the node (Step 7), run it on your computer and forward it to the node:
 ```powershell
 . ./scripts/env.ps1; go run ./cmd/api                  # terminal 1
-ssh -R 8080:127.0.0.1:8080 vpnadmin@<server IPv4>      # terminal 2; keep it open
+ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -R 8080:127.0.0.1:8080 vpnadmin@<server IPv4>   # terminal 2
 ```
-The node then sees the API at `127.0.0.1:8080`, the same address it will have after Step 7.
+The node then sees the API at `127.0.0.1:8080`, the same address it will have after Step 7. Run node commands in a separate, plain `ssh` session. About the forwarding session:
+- `-N` opens no shell; stop it with **Ctrl+C**. A shell session with forwarding hangs on `exit`, because the agent keeps its connection to the API open (`Enter ~ .` force-closes it).
+- **Turning on the VPN on the same computer breaks it:** the SSH connection moves into the tunnel with a new source address, and the old one dies. Stop the forwarding *before* activating the VPN, then start it again; it then runs through the VPN, which works.
+- If a connection died anyway, the node may keep the old `sshd` holding port 8080 for a while, and `ExitOnForwardFailure` makes the new forwarding exit with `remote port forwarding failed`. Find it with `sudo ss -ltnp 'sport = :8080'`, check its start time with `ps -o pid,lstart,cmd -p <pid>`, and `sudo kill` it.
+- While the forwarding is down the agent keeps the last peer list, so changes made in the API (new or revoked devices) reach the node only once it's back.
 
 **Register the node** (once; `vpnctl node add` replaces this in Step 6). From your computer, with `ADMIN_TOKEN` loaded:
 ```powershell
@@ -168,7 +172,7 @@ $body = @{
 Invoke-RestMethod -Method Post http://127.0.0.1:8080/v1/admin/nodes `
   -Headers @{ Authorization = "Bearer $env:ADMIN_TOKEN" } -ContentType application/json -Body $body
 ```
-The response contains `agent_token`, shown only this once. Save it in the password manager.
+The response contains `agent_token`, shown only this once; the API stores only its hash. Save it in the password manager. Afterwards the only other copy is `/etc/vpn-agent/agent.env` on the node, and there is no route to issue a new one yet.
 
 **Build and copy** (from the repo root):
 ```powershell
@@ -193,11 +197,23 @@ journalctl -u vpn-agent -f                             # "agent started", no err
 ps -o user,cmd -C vpn-agent                            # user vpn-agent, not root
 sudo cat /var/lib/vpn-agent/state.json                 # this node's peers from the API
 sudo wg show wg0                                       # the same peers
-systemd-analyze security vpn-agent                     # exposure well below 5
+systemd-analyze security vpn-agent                     # node 1: 1.7 OK
 ```
-- Add a device through the API: it appears in `wg show wg0` within 30 seconds, and the log says `peers changed added=1`.
-- Close the SSH tunnel: the log says `api unreachable, using last known peers` once, and the peers stay. `sudo systemctl restart vpn-agent` logs `loaded saved state` and the peers still stay.
-- Reopen the tunnel: `api reachable again`.
+Each of these shows in `journalctl -u vpn-agent -f` within 30 seconds (all passed on node 1, 2026-12-20):
+- Add a device through the API: it appears in `wg show wg0`, log `peers changed added=1`. Usage rows appear in `usage_samples` every 30 seconds, with growing counters once traffic flows.
+- Stop the forwarding: `api unreachable, using last known peers`, once, and the peers stay. `sudo systemctl restart vpn-agent` logs `loaded saved state`; the peers still stay.
+- Start the forwarding again: `api reachable again`.
+- `sudo systemctl restart wg-quick@wg0`: the peers are gone for a moment, then `added=…` puts them back.
+- `sudo wg set wg0 peer "$(wg genkey | wg pubkey)" allowed-ips 10.8.0.99/32`: `removed=1`.
+- Revoke the device through the API: `removed=1`, and that device's tunnel stops passing traffic (the app still shows it as active).
+
+**Kernel test** (optional; runs the peer sync against a scratch interface, never `wg0`). Build it on your computer with `$env:GOOS = "linux"; $env:GOARCH = "amd64"; go test -c -o bin/wg.test ./internal/wg`, copy it to `~/node`, then on the node:
+```bash
+chmod +x wg.test                                       # scp from Windows drops the executable bit
+sudo ip link add wgtest type wireguard
+sudo WG_TEST_INTERFACE=wgtest ./wg.test -test.run Kernel -test.v   # --- PASS: TestKernel
+sudo ip link del wgtest
+```
 
 Updating the agent later: copy the new binary, `sudo install -m 755 vpn-agent /usr/local/bin/vpn-agent`, `sudo systemctl restart vpn-agent`. Tunnels stay up during the restart.
 
